@@ -87,7 +87,7 @@ musl_build() {
 
 musl_install() {
 	# Install CoreVM-specific headers.
-	ln -f "$root"/sdk/corevm_guest.h "$sysroot"/include/
+	cp "$root"/sdk/corevm_guest.h "$sysroot"/include/
 	cp "$root"/libs/musl/arch/riscv64/polkavm_guest.h "$sysroot"/include/
 
 	mkdir -p "$sysroot"/lib
@@ -105,7 +105,7 @@ musl_install() {
 	cp libc.a "$sysroot"/lib
 
 	for suffix in "" -riscv64; do
-		ln -f \
+		cp \
 			"$root"/libs/musl/libclang_rt.builtins-riscv64.a \
 			"$sysroot"/lib/libclang_rt.builtins"$suffix".a
 	done
@@ -119,8 +119,17 @@ linux_install() {
 }
 
 sysroot_init() {
-	rm -rf "$COREVM_HOME"/bin
-	mkdir -p "$COREVM_HOME"/bin
+    for dir in "$COREVM_HOME"/bin "$COREVM_HOME"/sysroot; do
+        if test -d "$dir" && test -n "$(ls -A "$dir")" && ! test -f "$dir"/.corevm-dist; then
+            printf "Directory %s is not empty and was not created by setup.sh or corevm-dist\n" "$dir" >&2
+            exit 1
+        fi
+    done
+    for dir in "$COREVM_HOME"/bin "$COREVM_HOME"/sysroot; do
+        rm -rf "$dir"
+        mkdir -p "$dir"
+        touch "$dir"/.corevm-dist
+    done
 	cat >"$COREVM_HOME"/bin/polkavm-cc <<'EOF'
 #!/bin/sh
 suffix=
@@ -157,11 +166,11 @@ exec "${COREVM_LLD:-lld}" "$@" \
 EOF
 	chmod +x "$COREVM_HOME"/bin/polkavm-lld
 	mkdir -p "$sysroot"/etc
-	ln -f "$root"/sdk/clang.cfg "$sysroot"/etc/
-	ln -f "$root"/sdk/clang-nostdlib.cfg "$sysroot"/etc/
-	ln -f "$root"/sdk/clang++.cfg "$sysroot"/etc/
-	ln -f "$root"/sdk/clang++-nostdlib.cfg "$sysroot"/etc/
-	ln -f "$root"/sdk/riscv64emac-corevm-linux-musl.json "$sysroot"/etc/
+	cp "$root"/sdk/clang.cfg "$sysroot"/etc/
+	cp "$root"/sdk/clang-nostdlib.cfg "$sysroot"/etc/
+	cp "$root"/sdk/clang++.cfg "$sysroot"/etc/
+	cp "$root"/sdk/clang++-nostdlib.cfg "$sysroot"/etc/
+	cp "$root"/sdk/riscv64emac-corevm-linux-musl.json "$sysroot"/etc/
 	# clang-18 and clang-19 on Ubuntu want libgcc
 	# clang-20 on Fedora wants libgcc_s
 	# busybox wants libgcc_eh
@@ -174,7 +183,7 @@ EOF
 	cat >"$sysroot"/toolchain.cmake <<'EOF'
 set(CMAKE_SYSTEM_NAME Linux)
 if(NOT DEFINED ENV{COREVM_HOME})
-    set(ENV{COREVM_HOME}, $ENV{HOME}/.corevm)
+    set(ENV{COREVM_HOME} $ENV{HOME}/.corevm)
 endif()
 set(CMAKE_C_COMPILER $ENV{COREVM_HOME}/bin/polkavm-cc)
 set(CMAKE_CXX_COMPILER $ENV{COREVM_HOME}/bin/polkavm-c++)
@@ -276,7 +285,6 @@ EOF
 run_single() {
 	case "$1" in
 	musl)
-		sysroot="$root"/sysroot
 		picoalloc_build
 		musl_build
 		musl_install
@@ -293,12 +301,12 @@ main() {
 	root="$PWD"
 	export COREVM_HOME="${COREVM_HOME:-$HOME/.corevm}"
 	workdir="$(mktemp -d)"
+	sysroot="$COREVM_HOME"/sysroot
 	trap cleanup EXIT
 	if ! test -z ${1+x}; then
 		run_single "$1"
 		exit 0
 	fi
-	sysroot="$COREVM_HOME"/sysroot
 	sysroot_init
 	if test -n "$TOOLS_RUST_TARGET"; then
 		polkatool_install --target "$TOOLS_RUST_TARGET"
@@ -313,7 +321,7 @@ main() {
 	linux_install
 	libcxx_install
 	rm -rf "$sysroot"/share/man
-	cp crates/corevm-dist/env.sh "$COREVM_HOME"/env
+	sed "s|@prefix@|'$COREVM_HOME'|" crates/corevm-dist/env.sh >"$COREVM_HOME"/env
 	case "$COREVM_HOME" in
 	"$HOME"/.corevm) dir="~/.corevm" ;;
 	*) dir="$COREVM_HOME" ;;

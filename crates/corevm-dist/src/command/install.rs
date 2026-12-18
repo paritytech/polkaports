@@ -1,5 +1,6 @@
 use anstyle::{AnsiColor, Style};
 use anyhow::anyhow;
+use fs::PathExt as _;
 use memmap2::Mmap;
 
 use std::{
@@ -10,13 +11,13 @@ use std::{
 
 use crate::{Archive, PrefixKind};
 
-const ENV_SH: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/env.sh"));
+const ENV_SH: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/env.sh"));
+const COREVM_DIST_FILE: &str = ".corevm-dist";
 
 pub fn install(prefix: &Path, prefix_kind: PrefixKind) -> anyhow::Result<()> {
+	fs::create_dir_all(prefix)?;
+	let prefix = fs::canonicalize(prefix)?;
 	let download_dir = download_dir();
-	// System root.
-	let sysroot_archive = Archive::sysroot();
-	download_and_unpack(&sysroot_archive, &prefix.join("sysroot"), &download_dir)?;
 	// Tools.
 	let tools_archive = Archive::find_tools().ok_or_else(|| {
 		use std::fmt::Write;
@@ -30,8 +31,11 @@ pub fn install(prefix: &Path, prefix_kind: PrefixKind) -> anyhow::Result<()> {
 		)
 	})?;
 	download_and_unpack(&tools_archive, &prefix.join("bin"), &download_dir)?;
-	write_env_file(prefix)?;
-	print_instructions(prefix, prefix_kind);
+	// System root.
+	let sysroot_archive = Archive::sysroot();
+	download_and_unpack(&sysroot_archive, &prefix.join("sysroot"), &download_dir)?;
+	write_env_file(&prefix)?;
+	print_instructions(&prefix, prefix_kind);
 	Ok(())
 }
 
@@ -40,6 +44,7 @@ fn download_dir() -> PathBuf {
 		.map(PathBuf::from)
 		.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
 		.unwrap_or_else(std::env::temp_dir)
+		.join("corevm-dist")
 }
 
 fn print_instructions(prefix: &Path, prefix_kind: PrefixKind) {
@@ -60,11 +65,26 @@ fn print_instructions(prefix: &Path, prefix_kind: PrefixKind) {
 	);
 }
 
+fn is_dir_empty(path: &Path) -> std::io::Result<bool> {
+	let mut entries = fs::read_dir(path)?;
+	Ok(entries.next().is_none())
+}
+
 fn download_and_unpack(
 	archive: &Archive,
 	output_dir: &Path,
 	download_dir: &Path,
 ) -> anyhow::Result<()> {
+	if output_dir.fs_err_try_exists()? &&
+		!is_dir_empty(output_dir)? &&
+		!output_dir.join(COREVM_DIST_FILE).fs_err_try_exists()?
+	{
+		return Err(anyhow!(
+			"Refusing to overwrite {output_dir:?}: \
+            it's non-empty and doesn't seem to be created by `corevm-dist`; \
+            delete it manually to proceed"
+		));
+	}
 	let archive_file = download_dir.join(archive.filename);
 	let mut unpacked = false;
 	if archive_file.exists() {
@@ -73,8 +93,8 @@ fn download_and_unpack(
 	if !unpacked {
 		fs::create_dir_all(download_dir)?;
 		download_file(archive.url, &archive_file)?;
+		unpack_archive(&archive_file, &archive.hash, output_dir, true)?;
 	}
-	unpack_archive(&archive_file, &archive.hash, output_dir, true)?;
 	Ok(())
 }
 
@@ -83,7 +103,22 @@ fn write_env_file(prefix: &Path) -> anyhow::Result<()> {
 	let env_file_tmp = prefix.join(".env.tmp");
 	eprintln!("📦 Writing {env_file:?}...");
 	fs::remove_file(&env_file_tmp).ok_if_not_found()?;
-	fs::write(&env_file_tmp, ENV_SH)?;
+	let interpolated_env = {
+		let prefix_str = prefix
+			.to_str()
+			.ok_or_else(|| anyhow!("Non-UTF-8 installation prefix is not supported: {prefix:?}"))?;
+		let mut escaped_prefix = String::new();
+		escaped_prefix.push('\'');
+		for ch in prefix_str.chars() {
+			match ch {
+				'\'' => escaped_prefix.push_str(r#"'"'"'"#),
+				_ => escaped_prefix.push(ch),
+			}
+		}
+		escaped_prefix.push('\'');
+		ENV_SH.replace("@prefix@", escaped_prefix.as_str())
+	};
+	fs::write(&env_file_tmp, interpolated_env)?;
 	fs::remove_file(&env_file).ok_if_not_found()?;
 	fs::rename(&env_file_tmp, &env_file)?;
 	Ok(())
@@ -152,6 +187,7 @@ fn unpack_archive(
 	fs::remove_dir_all(&output_dir_tmp).ok_if_not_found()?;
 	fs::create_dir_all(&output_dir_tmp)?;
 	archive.unpack(&output_dir_tmp)?;
+	fs::write(output_dir_tmp.join(COREVM_DIST_FILE), [])?;
 	fs::remove_dir_all(output_dir).ok_if_not_found()?;
 	fs::rename(&output_dir_tmp, output_dir)?;
 	Ok(())

@@ -4,8 +4,7 @@ on:
   # Run CI on push only for 'main' branch
   push:
     branches: [main]
-    tags:
-      - "v*"
+    tags: ["**"]
   # Run CI on pull request for all branches
   pull_request:
     branches: ["**"]
@@ -164,6 +163,7 @@ jobs:
     env:
       VERSION: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v4
       - name: Download Linux archives
         uses: actions/download-artifact@v5
         with:

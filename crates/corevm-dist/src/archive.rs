@@ -72,6 +72,7 @@ impl Kernel {
 enum Arch {
 	X86_64,
 	Arm64,
+	Aarch64,
 }
 
 impl Arch {
@@ -80,7 +81,12 @@ impl Arch {
 			return Some(Self::X86_64);
 		}
 		if cfg!(target_arch = "aarch64") {
-			return Some(Self::Arm64);
+			if cfg!(target_os = "linux") {
+				return Some(Self::Aarch64);
+			}
+			if cfg!(target_os = "macos") {
+				return Some(Self::Arm64);
+			}
 		}
 		None
 	}
@@ -89,6 +95,7 @@ impl Arch {
 		match self {
 			Self::X86_64 => "x86_64",
 			Self::Arm64 => "arm64",
+			Self::Aarch64 => "aarch64",
 		}
 	}
 }

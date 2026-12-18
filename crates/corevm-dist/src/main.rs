@@ -49,11 +49,12 @@ fn main() -> anyhow::Result<()> {
 		Command::Install { prefix } => {
 			let (prefix, prefix_kind) = match prefix {
 				Some(prefix) => {
-					let kind = if std::env::var_os("COREVM_HOME").is_some() {
-						PrefixKind::Env
-					} else {
-						PrefixKind::Other
-					};
+					let kind =
+						if std::env::var_os("COREVM_HOME").as_deref() == Some(prefix.as_os_str()) {
+							PrefixKind::Env
+						} else {
+							PrefixKind::Other
+						};
 					(prefix, kind)
 				},
 				None => (default_prefix()?, PrefixKind::Default),

@@ -1,13 +1,22 @@
 use anyhow::anyhow;
 
-use std::process::{Command, Stdio};
+use std::{
+	path::PathBuf,
+	process::{Command, Stdio},
+};
 
 const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 pub fn update() -> anyhow::Result<()> {
+	let exe = std::env::current_exe().map_err(|e| {
+		anyhow!(
+			"Failed to find the current executable ({e}). \
+            Please run {CRATE_NAME} install yourself."
+		)
+	})?;
 	self_update()?;
 	// This call returns only on error.
-	execute_install()?;
+	execute_install(exe)?;
 	Ok(())
 }
 
@@ -22,8 +31,11 @@ fn self_update() -> anyhow::Result<()> {
 	loop {
 		let mut answer = String::new();
 		std::io::stdin().read_line(&mut answer)?;
-		if answer.trim().to_lowercase() == "y" {
-			break;
+		answer = answer.trim().to_lowercase();
+		match answer.as_str() {
+			"y" => break,
+			"n" | "" => return Err(anyhow!("Update declined")),
+			_ => {},
 		}
 	}
 	let mut cargo = Command::new("cargo");
@@ -36,14 +48,8 @@ fn self_update() -> anyhow::Result<()> {
 	Ok(())
 }
 
-fn execute_install() -> anyhow::Result<()> {
-	let exe = std::env::current_exe().map_err(|e| {
-		anyhow!(
-			"Failed to find the current executable ({e}). \
-            Please run {CRATE_NAME} install yourself."
-		)
-	})?;
-	let mut corevm_dist = Command::new(exe);
+fn execute_install(corevm_dist_exe: PathBuf) -> anyhow::Result<()> {
+	let mut corevm_dist = Command::new(corevm_dist_exe);
 	corevm_dist.stdin(Stdio::null());
 	corevm_dist.arg("install");
 	execute(corevm_dist)

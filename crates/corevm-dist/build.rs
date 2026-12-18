@@ -13,6 +13,7 @@ const DEFAULT_RELEASE_URL: &str = concat!(
 
 fn main() {
 	println!("cargo::rerun-if-env-changed=COREVM_DIST_RELEASE_URL");
+	println!("cargo::rerun-if-changed={B2SUM_FILE}");
 	let release_url =
 		std::env::var("COREVM_DIST_RELEASE_URL").unwrap_or_else(|_| DEFAULT_RELEASE_URL.into());
 	let out_dir = std::env::var_os("OUT_DIR").unwrap();
