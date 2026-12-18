@@ -40,19 +40,19 @@ cleanup() {
 
 polkatool_install() {
 	env RUSTFLAGS="$repro_rustflags" \
-		cargo install --quiet --root "$sysroot" --locked "$@" polkatool@$polkatool_version
+		cargo install --quiet --root "$COREVM_HOME" --locked "$@" polkatool@$polkatool_version
 }
 
 jam_program_blob_install() {
 	env RUSTFLAGS="$repro_rustflags" \
-		cargo install --quiet --root "$sysroot" --locked "$@" jam-program-blob@$jam_program_blob_version
+		cargo install --quiet --root "$COREVM_HOME" --locked "$@" jam-program-blob@$jam_program_blob_version
 }
 
 picoalloc_build() {
 	git clone --depth=1 --branch="$picoalloc_tag" --quiet "$picoalloc_url" "$workdir"/picoalloc
 	cd "$workdir"/picoalloc
 	rm -rf target
-	target_json="$("$sysroot"/bin/polkatool get-target-json-path)"
+	target_json="$("$COREVM_HOME"/bin/polkatool get-target-json-path)"
 	RUSTC_BOOTSTRAP=1 RUSTFLAGS="$repro_rustflags" \
 		cargo build \
 		-Zbuild-std=core,alloc \
@@ -87,7 +87,7 @@ musl_build() {
 
 musl_install() {
 	# Install CoreVM-specific headers.
-	ln -f "$root"/sdk/corevm_guest.h "$sysroot"/include/
+	cp "$root"/sdk/corevm_guest.h "$sysroot"/include/
 	cp "$root"/libs/musl/arch/riscv64/polkavm_guest.h "$sysroot"/include/
 
 	mkdir -p "$sysroot"/lib
@@ -105,7 +105,7 @@ musl_install() {
 	cp libc.a "$sysroot"/lib
 
 	for suffix in "" -riscv64; do
-		ln -f \
+		cp \
 			"$root"/libs/musl/libclang_rt.builtins-riscv64.a \
 			"$sysroot"/lib/libclang_rt.builtins"$suffix".a
 	done
@@ -119,10 +119,18 @@ linux_install() {
 }
 
 sysroot_init() {
-	rm -rf "$sysroot"/bin
-	mkdir -p "$sysroot"/bin
-	export COREVM_SYSROOT="$sysroot"
-	cat >"$sysroot"/bin/polkavm-cc <<'EOF'
+    for dir in "$COREVM_HOME"/bin "$COREVM_HOME"/sysroot; do
+        if test -d "$dir" && test -n "$(ls -A "$dir")" && ! test -f "$dir"/.corevm-dist; then
+            printf "Directory %s is not empty and was not created by setup.sh or corevm-dist\n" "$dir" >&2
+            exit 1
+        fi
+    done
+    for dir in "$COREVM_HOME"/bin "$COREVM_HOME"/sysroot; do
+        rm -rf "$dir"
+        mkdir -p "$dir"
+        touch "$dir"/.corevm-dist
+    done
+	cat >"$COREVM_HOME"/bin/polkavm-cc <<'EOF'
 #!/bin/sh
 suffix=
 for x in "$@"; do
@@ -131,10 +139,10 @@ for x in "$@"; do
 	*) ;;
 	esac
 done
-exec "${COREVM_CC:-clang}" --config="$COREVM_SYSROOT"/clang$suffix.cfg "$@"
+exec "${COREVM_CC:-clang}" --config="${COREVM_HOME:-$HOME/.corevm}"/sysroot/etc/clang$suffix.cfg "$@"
 EOF
-	chmod +x "$sysroot"/bin/polkavm-cc
-	cat >"$sysroot"/bin/polkavm-c++ <<'EOF'
+	chmod +x "$COREVM_HOME"/bin/polkavm-cc
+	cat >"$COREVM_HOME"/bin/polkavm-c++ <<'EOF'
 #!/bin/sh
 suffix=
 for x in "$@"; do
@@ -143,24 +151,26 @@ for x in "$@"; do
 	*) ;;
 	esac
 done
-exec "${COREVM_CXX:-clang++}" --config="$COREVM_SYSROOT"/clang++$suffix.cfg "$@"
+exec "${COREVM_CXX:-clang++}" --config="${COREVM_HOME:-$HOME/.corevm}"/sysroot/etc/clang++$suffix.cfg "$@"
 EOF
-	chmod +x "$sysroot"/bin/polkavm-c++
-	cat >"$sysroot"/bin/polkavm-lld <<'EOF'
+	chmod +x "$COREVM_HOME"/bin/polkavm-c++
+	cat >"$COREVM_HOME"/bin/polkavm-lld <<'EOF'
 #!/bin/sh
+corevm_home="${COREVM_HOME:-$HOME/.corevm}"
 exec "${COREVM_LLD:-lld}" "$@" \
-    --sysroot="$COREVM_SYSROOT" \
-    -L"$COREVM_SYSROOT"/lib \
-    "$COREVM_SYSROOT"/lib/Scrt1.o \
-    "$COREVM_SYSROOT"/lib/crti.o \
-    "$COREVM_SYSROOT"/lib/crtn.o
+    --sysroot="$corevm_home"/sysroot \
+    -L"$corevm_home"/sysroot/lib \
+    "$corevm_home"/sysroot/lib/Scrt1.o \
+    "$corevm_home"/sysroot/lib/crti.o \
+    "$corevm_home"/sysroot/lib/crtn.o
 EOF
-	chmod +x "$sysroot"/bin/polkavm-lld
-	ln -f "$root"/sdk/clang.cfg "$sysroot"/
-	ln -f "$root"/sdk/clang-nostdlib.cfg "$sysroot"/
-	ln -f "$root"/sdk/clang++.cfg "$sysroot"/
-	ln -f "$root"/sdk/clang++-nostdlib.cfg "$sysroot"/
-	ln -f "$root"/sdk/riscv64emac-corevm-linux-musl.json "$sysroot"/
+	chmod +x "$COREVM_HOME"/bin/polkavm-lld
+	mkdir -p "$sysroot"/etc
+	cp "$root"/sdk/clang.cfg "$sysroot"/etc/
+	cp "$root"/sdk/clang-nostdlib.cfg "$sysroot"/etc/
+	cp "$root"/sdk/clang++.cfg "$sysroot"/etc/
+	cp "$root"/sdk/clang++-nostdlib.cfg "$sysroot"/etc/
+	cp "$root"/sdk/riscv64emac-corevm-linux-musl.json "$sysroot"/etc/
 	# clang-18 and clang-19 on Ubuntu want libgcc
 	# clang-20 on Fedora wants libgcc_s
 	# busybox wants libgcc_eh
@@ -172,10 +182,13 @@ EOF
 	# CMake cross-compilation configuration.
 	cat >"$sysroot"/toolchain.cmake <<'EOF'
 set(CMAKE_SYSTEM_NAME Linux)
-set(CMAKE_C_COMPILER $ENV{COREVM_SYSROOT}/bin/polkavm-cc)
-set(CMAKE_CXX_COMPILER $ENV{COREVM_SYSROOT}/bin/polkavm-c++)
-set(CMAKE_FIND_ROOT_PATH $ENV{COREVM_SYSROOT})
-set(CMAKE_SYSROOT $ENV{COREVM_SYSROOT})
+if(NOT DEFINED ENV{COREVM_HOME})
+    set(ENV{COREVM_HOME} $ENV{HOME}/.corevm)
+endif()
+set(CMAKE_C_COMPILER $ENV{COREVM_HOME}/bin/polkavm-cc)
+set(CMAKE_CXX_COMPILER $ENV{COREVM_HOME}/bin/polkavm-c++)
+set(CMAKE_FIND_ROOT_PATH $ENV{COREVM_HOME}/sysroot)
+set(CMAKE_SYSROOT $ENV{COREVM_HOME}/sysroot)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
@@ -272,7 +285,6 @@ EOF
 run_single() {
 	case "$1" in
 	musl)
-		sysroot="$root"/sysroot
 		picoalloc_build
 		musl_build
 		musl_install
@@ -285,15 +297,16 @@ run_single() {
 }
 
 main() {
-	PS4='$0:$LINENO: 🏗️  ' set -ex
+	set -ex
 	root="$PWD"
+	export COREVM_HOME="${COREVM_HOME:-$HOME/.corevm}"
 	workdir="$(mktemp -d)"
+	sysroot="$COREVM_HOME"/sysroot
 	trap cleanup EXIT
 	if ! test -z ${1+x}; then
 		run_single "$1"
 		exit 0
 	fi
-	sysroot="$root"/sysroot
 	sysroot_init
 	if test -n "$TOOLS_RUST_TARGET"; then
 		polkatool_install --target "$TOOLS_RUST_TARGET"
@@ -308,13 +321,18 @@ main() {
 	linux_install
 	libcxx_install
 	rm -rf "$sysroot"/share/man
-	cat <<'EOF'
+	sed "s|@prefix@|'$COREVM_HOME'|" crates/corevm-dist/env.sh >"$COREVM_HOME"/env
+	case "$COREVM_HOME" in
+	"$HOME"/.corevm) dir="~/.corevm" ;;
+	*) dir="$COREVM_HOME" ;;
+	esac
+	cat <<EOF
 
 Setup finished!
 
 Type the following command to activate the toolchain.
 
-    . ./activate.sh
+    . $dir/env
 
 EOF
 }
