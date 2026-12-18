@@ -66,6 +66,7 @@ create_tar_archive() {
 		--group=0 \
 		--hard-dereference \
 		--null \
+        --no-recursion \
 		--files-from="$1" \
 		--file=- |
 		zstd --quiet --compress -10 -o "$2"
